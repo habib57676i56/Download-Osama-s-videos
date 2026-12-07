@@ -2,9 +2,9 @@ name: Android CI & Release APK
 
 on:
   push:
-    tags-ignore:
-      - 'v*'
-  pull_request:
+    branches:
+      - main
+      - master
   workflow_dispatch:
 
 permissions:
@@ -24,19 +24,13 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Accept Android SDK licenses
+      - name: Accept Android SDK licenses and prepare keystores
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
-          SDK_MGR="$(find "$SDK_DIR/cmdline-tools" -type f -name sdkmanager | sort -r | head -n 1)"
+          SDK_MGR="$(find "$SDK_DIR/cmdline-tools" -type f -name sdkmanager | sort -r | head -n 1 || true)"
           if [ -n "$SDK_MGR" ]; then
             yes | "$SDK_MGR" --licenses > /dev/null || true
           fi
-
-      - name: Set up Gradle
-        uses: gradle/actions/setup-gradle@v4
-
-      - name: Prepare keystores and Gradle wrapper
-        run: |
           chmod +x gradlew
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
             tr -d '\r\n' < debug.keystore.base64 | base64 -d > debug.keystore || rm -f debug.keystore
@@ -51,10 +45,10 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: ./gradlew :app:testDebugUnitTest --tests "com.example.UrlAnalyzerAndFormatTest"
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.UrlAnalyzerAndFormatTest" --no-daemon
 
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --no-daemon
 
       - name: Build Signed Release APK
         env:
@@ -72,7 +66,7 @@ jobs:
             export KEYSTORE_PATH="${RUNNER_TEMP}/ci-upload-key.jks"
             export STORE_PASSWORD="osama_release_store"
             export KEY_PASSWORD="osama_release_store"
-            keytool -genkeypair -noprompt -v \
+            keytool -genkeypair -noprompt \
               -keystore "$KEYSTORE_PATH" \
               -alias upload \
               -keyalg RSA -keysize 2048 -validity 10000 \
@@ -80,7 +74,7 @@ jobs:
               -keypass "$KEY_PASSWORD" \
               -dname "CN=Osama Downloader, O=Osama Downloader, C=US"
           fi
-          ./gradlew assembleRelease
+          ./gradlew assembleRelease --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk release-assets/OsamaDownloader-debug.apk
           cp app/build/outputs/apk/release/app-release.apk release-assets/OsamaDownloader-release.apk
 
@@ -91,13 +85,20 @@ jobs:
           path: release-assets/*.apk
 
       - name: Publish GitHub Release
-        if: ${{ github.event_name != 'pull_request' }}
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Osama Downloader v1.0.${{ github.run_number }}
-          generate_release_notes: true
-          make_latest: true
-          files: |
-            release-assets/OsamaDownloader-release.apk
-            release-assets/OsamaDownloader-debug.apk
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              release-assets/OsamaDownloader-release.apk \
+              release-assets/OsamaDownloader-debug.apk \
+              --clobber
+          else
+            gh release create "$TAG" \
+              release-assets/OsamaDownloader-release.apk \
+              release-assets/OsamaDownloader-debug.apk \
+              --title "Osama Downloader $TAG" \
+              --notes "Automated Debug and Signed Release APK build." \
+              --latest
+          fi
