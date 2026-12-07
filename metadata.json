@@ -1,0 +1,6 @@
+{
+  "name": "Osama Downloader",
+  "description": "High-performance download manager and smart media browser with multi-connection acceleration, pause/resume, and Liquid Glass UI.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

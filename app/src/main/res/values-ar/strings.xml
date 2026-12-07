@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">Osama Downloader</string>
+    <string name="brand_header">OSAMA DOWNLOADER</string>
+    <string name="brand_subtitle">محرك تنزيل الوسائط فائق السرعة</string>
+
+    <string name="nav_home">الرابط</string>
+    <string name="nav_browser">المتصفح</string>
+    <string name="nav_downloads">التنزيلات</string>
+    <string name="nav_settings">الإعدادات</string>
+
+    <string name="url_input_hint">الصق رابط ملف أو وسائط مباشر…</string>
+    <string name="paste_btn">لصق</string>
+    <string name="analyze_btn">فحص الرابط</string>
+    <string name="open_browser_btn">فتح في المتصفح الذكي</string>
+    <string name="start_download_btn">بدء التنزيل</string>
+    <string name="download_now_btn">تنزيل</string>
+
+    <string name="analyzing_url">جارٍ فحص الترويسات وإمكانية التنزيل…</string>
+    <string name="clipboard_detected">تم اكتشاف رابط في الحافظة</string>
+    <string name="use_clipboard">استخدام</string>
+
+    <string name="filter_all">الكل</string>
+    <string name="filter_active">نشط</string>
+    <string name="filter_paused">متوقف</string>
+    <string name="filter_completed">مكتمل</string>
+    <string name="filter_failed">فشل</string>
+
+    <string name="action_pause">إيقاف مؤقت</string>
+    <string name="action_resume">استئناف</string>
+    <string name="action_retry">إعادة المحاولة</string>
+    <string name="action_cancel">إلغاء</string>
+    <string name="action_open">فتح</string>
+    <string name="action_share">مشاركة</string>
+    <string name="action_rename">إعادة تسمية</string>
+    <string name="action_delete">حذف</string>
+
+    <string name="notif_channel_downloads">التنزيلات النشطة</string>
+    <string name="notif_channel_downloads_desc">تقدم التنزيل والسرعة وإشعارات الاكتمال</string>
+    <string name="notif_permission_title">تفعيل إشعارات التنزيل</string>
+    <string name="notif_permission_desc">اسمح بالإشعارات لمتابعة سرعة التنزيل وتقدم الملفات في الخلفية.</string>
+    <string name="allow_btn">سماح</string>
+</resources>

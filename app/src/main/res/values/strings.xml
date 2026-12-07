@@ -1,0 +1,42 @@
+<resources>
+    <string name="app_name">Osama Downloader</string>
+    <string name="brand_header">OSAMA DOWNLOADER</string>
+    <string name="brand_subtitle">High-Speed Liquid Glass Media Engine</string>
+
+    <string name="nav_home">Link</string>
+    <string name="nav_browser">Browser</string>
+    <string name="nav_downloads">Downloads</string>
+    <string name="nav_settings">Settings</string>
+
+    <string name="url_input_hint">Paste direct media or file URL…</string>
+    <string name="paste_btn">Paste</string>
+    <string name="analyze_btn">Inspect Link</string>
+    <string name="open_browser_btn">Open in Smart Browser</string>
+    <string name="start_download_btn">Start Download</string>
+    <string name="download_now_btn">Download</string>
+
+    <string name="analyzing_url">Inspecting source headers &amp; availability…</string>
+    <string name="clipboard_detected">Link found in clipboard</string>
+    <string name="use_clipboard">Use</string>
+
+    <string name="filter_all">All</string>
+    <string name="filter_active">Active</string>
+    <string name="filter_paused">Paused</string>
+    <string name="filter_completed">Completed</string>
+    <string name="filter_failed">Failed</string>
+
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_retry">Retry</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_open">Open</string>
+    <string name="action_share">Share</string>
+    <string name="action_rename">Rename</string>
+    <string name="action_delete">Delete</string>
+
+    <string name="notif_channel_downloads">Active Downloads</string>
+    <string name="notif_channel_downloads_desc">Progress, speed, and completion alerts for downloads</string>
+    <string name="notif_permission_title">Enable Download Notifications</string>
+    <string name="notif_permission_desc">Allow notifications to monitor background downloads, speed, and completion alerts.</string>
+    <string name="allow_btn">Allow</string>
+</resources>
