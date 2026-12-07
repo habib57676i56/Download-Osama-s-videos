@@ -32,9 +32,11 @@ class UrlAnalyzerAndFormatTest {
     }
 
     @Test
-    fun restrictedHostDetection_blocksProtectedPlatformsAndAllowsOpenSources() {
-        assertTrue(UrlAnalyzer.isRestrictedHost("youtube.com"))
+    fun restrictedHostDetection_allowsPublicPlatformsAndFlagsDrmOnlyServices() {
         assertTrue(UrlAnalyzer.isRestrictedHost("www.netflix.com"))
+        assertTrue(UrlAnalyzer.isRestrictedHost("spotify.com"))
+        assertFalse(UrlAnalyzer.isRestrictedHost("vimeo.com"))
+        assertFalse(UrlAnalyzer.isRestrictedHost("x.com"))
         assertFalse(UrlAnalyzer.isRestrictedHost("commons.wikimedia.org"))
         assertFalse(UrlAnalyzer.isRestrictedHost("github.com"))
     }

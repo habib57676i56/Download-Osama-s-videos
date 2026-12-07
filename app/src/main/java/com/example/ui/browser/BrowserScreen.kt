@@ -264,16 +264,13 @@ fun BrowserScreen(
             if (!seen.add(candidateUrl)) return
         }
         scope.launch {
-            val tabHost = Uri.parse(sessionStore.tabs.firstOrNull { it.id == tabId }?.url ?: "").host.orEmpty().lowercase()
-            if (UrlAnalyzer.isRestrictedHost(tabHost)) {
-                sessionStore.updateTab(tabId) { it.copy(hasProtectedStream = true) }
-                return@launch
-            }
+            val currentTabUrl = sessionStore.tabs.firstOrNull { it.id == tabId }?.url
             val option = urlAnalyzer.probeMediaOption(
                 candidateUrl = candidateUrl,
                 hintTitle = hintTitle,
                 hintQuality = hintQuality,
-                thumbnailUrl = thumbnailUrl
+                thumbnailUrl = thumbnailUrl,
+                refererUrl = currentTabUrl
             )
             if (option != null) {
                 sessionStore.updateTab(tabId) { tab ->
@@ -1006,7 +1003,14 @@ private fun buildWebViewInstance(
                 val reqUrl = request?.url?.toString().orEmpty()
                 val lower = reqUrl.lowercase()
                 if (lower.startsWith("http") &&
-                    (lower.contains(".mp4") || lower.contains(".webm") || lower.contains(".mp3") || lower.contains(".m4a"))
+                    (lower.contains(".mp4") ||
+                        lower.contains(".m4v") ||
+                        lower.contains(".webm") ||
+                        lower.contains(".mp3") ||
+                        lower.contains(".m4a") ||
+                        lower.contains(".aac") ||
+                        lower.contains(".ogg") ||
+                        lower.contains(".wav"))
                 ) {
                     onMediaCandidate(tabId, reqUrl, null, null, null)
                 }
@@ -1026,15 +1030,43 @@ private const val MEDIA_INSPECTION_JS = """
     return;
   }
   window.__osamaObserverInstalled = true;
-  window.__osamaScanMedia = function() {
-    var title = document.title || '';
-    var videos = document.querySelectorAll('video');
-    videos.forEach(function(v) {
+
+  var mediaExtRegex = /\.(mp4|m4v|webm|mov|mp3|m4a|aac|ogg|wav|pdf|zip)(\?.*)?$/i;
+
+  function reportCandidate(src, title, quality, poster) {
+    if (!src) return;
+    if (src.startsWith('blob:') || src.startsWith('mediasource:')) {
+      OsamaMediaBridge.onMediaDetected(JSON.stringify({protected: true}));
+      return;
+    }
+    if (src.startsWith('http://') || src.startsWith('https://')) {
+      OsamaMediaBridge.onMediaDetected(JSON.stringify({
+        src: src,
+        title: title || document.title || '',
+        quality: quality || '',
+        poster: poster || ''
+      }));
+    }
+  }
+
+  function scanDocument(doc) {
+    if (!doc) return;
+    var title = doc.title || document.title || '';
+
+    var ogMeta = doc.querySelector('meta[property="og:image"], meta[name="twitter:image"]');
+    var defaultPoster = ogMeta ? (ogMeta.getAttribute('content') || '') : '';
+
+    doc.querySelectorAll('meta[property^="og:video"], meta[property^="og:audio"], meta[name="twitter:player:stream"]').forEach(function(m) {
+      var content = m.getAttribute('content') || '';
+      if (content) reportCandidate(content, title, '', defaultPoster);
+    });
+
+    doc.querySelectorAll('video').forEach(function(v) {
       if (v.mediaKeys) {
         OsamaMediaBridge.onMediaDetected(JSON.stringify({protected: true}));
         return;
       }
-      var poster = v.poster || '';
+      var poster = v.poster || defaultPoster;
       var q = '';
       if (v.videoHeight >= 2160) q = '2160p';
       else if (v.videoHeight >= 1080) q = '1080p';
@@ -1043,42 +1075,63 @@ private const val MEDIA_INSPECTION_JS = """
       else if (v.videoHeight >= 360) q = '360p';
 
       var src = v.currentSrc || v.src || '';
-      if (src) {
-        if (src.startsWith('blob:') || src.startsWith('mediasource:')) {
-          OsamaMediaBridge.onMediaDetected(JSON.stringify({protected: true}));
-        } else {
-          OsamaMediaBridge.onMediaDetected(JSON.stringify({src: src, title: title, quality: q, poster: poster}));
-        }
-      }
+      if (src) reportCandidate(src, title, q, poster);
+
       v.querySelectorAll('source').forEach(function(s) {
         var sSrc = s.src || s.getAttribute('src') || '';
         var sQ = s.getAttribute('label') || s.getAttribute('size') || s.getAttribute('res') || q;
-        if (sSrc && !sSrc.startsWith('blob:')) {
-          OsamaMediaBridge.onMediaDetected(JSON.stringify({src: sSrc, title: title, quality: sQ, poster: poster}));
-        }
+        if (sSrc) reportCandidate(sSrc, title, sQ, poster);
       });
     });
 
-    document.querySelectorAll('audio').forEach(function(a) {
+    doc.querySelectorAll('audio').forEach(function(a) {
       var aSrc = a.currentSrc || a.src || '';
-      if (aSrc && !aSrc.startsWith('blob:')) {
-        OsamaMediaBridge.onMediaDetected(JSON.stringify({src: aSrc, title: title, quality: 'Audio', poster: ''}));
-      }
+      if (aSrc) reportCandidate(aSrc, title, 'Audio', defaultPoster);
       a.querySelectorAll('source').forEach(function(s) {
         var sSrc = s.src || s.getAttribute('src') || '';
-        if (sSrc && !sSrc.startsWith('blob:')) {
-          OsamaMediaBridge.onMediaDetected(JSON.stringify({src: sSrc, title: title, quality: 'Audio', poster: ''}));
-        }
+        if (sSrc) reportCandidate(sSrc, title, 'Audio', defaultPoster);
       });
     });
 
-    document.querySelectorAll('a[href]').forEach(function(a) {
+    doc.querySelectorAll('a[href]').forEach(function(a) {
       var href = a.href || '';
-      if (/\.(mp4|webm|mp3|m4a|pdf|zip)(\?.*)?$/i.test(href)) {
-        OsamaMediaBridge.onMediaDetected(JSON.stringify({src: href, title: (a.innerText || title).trim(), quality: '', poster: ''}));
+      if (mediaExtRegex.test(href)) {
+        reportCandidate(href, (a.innerText || title).trim(), '', defaultPoster);
       }
     });
+  }
+
+  window.__osamaScanMedia = function() {
+    scanDocument(document);
+    document.querySelectorAll('iframe').forEach(function(frame) {
+      try {
+        if (frame.contentDocument) scanDocument(frame.contentDocument);
+      } catch (e) {}
+    });
   };
+
+  // Passive fetch & XHR hook to detect dynamically loaded media URLs
+  if (window.fetch) {
+    var origFetch = window.fetch;
+    window.fetch = function(input) {
+      try {
+        var url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+        if (mediaExtRegex.test(url)) reportCandidate(url, document.title, '', '');
+      } catch (e) {}
+      return origFetch.apply(this, arguments);
+    };
+  }
+  if (window.XMLHttpRequest) {
+    var origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      try {
+        if (typeof url === 'string' && mediaExtRegex.test(url)) {
+          reportCandidate(url, document.title, '', '');
+        }
+      } catch (e) {}
+      return origOpen.apply(this, arguments);
+    };
+  }
 
   window.__osamaScanMedia();
   var observer = new MutationObserver(function() {

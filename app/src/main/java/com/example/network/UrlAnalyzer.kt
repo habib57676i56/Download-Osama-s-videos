@@ -74,25 +74,25 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             return@withContext UrlInspectionResult.Restricted(
                 url = normalized,
                 sourceName = sourceName,
-                reason = "$sourceName restricts automated third-party downloads or enforces DRM protection. Osama Downloader only supports authorized direct media, creator-permitted files, and open download links."
+                reason = "$sourceName uses encrypted DRM streaming. Osama Downloader only downloads publicly accessible, creator-authorized, and unencrypted media. You can still open the link in the Smart Browser."
             )
         }
 
         try {
-            val probe = probeHeaders(httpUrl)
+            val probe = probeHeaders(httpUrl, referer = normalized)
             val contentType = probe.mimeType.lowercase(Locale.US)
 
             if (probe.httpCode == 401 || probe.httpCode == 403) {
                 return@withContext UrlInspectionResult.Restricted(
                     url = probe.finalUrl,
                     sourceName = sourceName,
-                    reason = "Access denied by server (HTTP ${probe.httpCode}). Sign-in or explicit authorization may be required in the Smart Browser."
+                    reason = "This page returned HTTP ${probe.httpCode} for direct header inspection. Try opening it in the Smart Browser to load publicly accessible embedded media."
                 )
             }
             if (probe.httpCode >= 400 && probe.httpCode != 405) {
                 return@withContext UrlInspectionResult.Error(
                     url = probe.finalUrl,
-                    message = "Server returned HTTP ${probe.httpCode}. The file may be unavailable or expired."
+                    message = "Server returned HTTP ${probe.httpCode}. You can open this URL in the Smart Browser as an alternative method."
                 )
             }
 
@@ -126,7 +126,10 @@ class UrlAnalyzer(private val client: OkHttpClient) {
                 options = listOf(option)
             )
         } catch (e: Exception) {
-            UrlInspectionResult.Error(normalized, e.message ?: "Failed to inspect URL.")
+            UrlInspectionResult.Error(
+                normalized,
+                (e.message ?: "Failed to inspect URL.") + " Try opening the link in the Smart Browser."
+            )
         }
     }
 
@@ -135,7 +138,8 @@ class UrlAnalyzer(private val client: OkHttpClient) {
         hintTitle: String? = null,
         hintQuality: String? = null,
         thumbnailUrl: String? = null,
-        sourceNameOverride: String? = null
+        sourceNameOverride: String? = null,
+        refererUrl: String? = null
     ): DetectedMediaOption? = withContext(Dispatchers.IO) {
         val parsed = candidateUrl.toHttpUrlOrNull() ?: return@withContext null
         val host = parsed.host.lowercase(Locale.US)
@@ -143,7 +147,7 @@ class UrlAnalyzer(private val client: OkHttpClient) {
         if (isRestrictedHost(host)) return@withContext null
 
         return@withContext runCatching {
-            val probe = probeHeaders(parsed)
+            val probe = probeHeaders(parsed, referer = refererUrl)
             if (probe.httpCode >= 400 && probe.httpCode != 405) return@withContext null
             val mime = probe.mimeType.lowercase(Locale.US)
             if (mime.contains("text/html")) return@withContext null
@@ -176,20 +180,25 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             .url(baseUrl)
             .get()
             .header("User-Agent", DownloadWorker.BROWSER_USER_AGENT)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "en-US,en;q=0.9,ar;q=0.8")
             .build()
 
         val html = client.newCall(req).execute().use { resp ->
             if (!resp.isSuccessful) {
-                return UrlInspectionResult.Error(baseUrl.toString(), "Page returned HTTP ${resp.code}.")
+                return UrlInspectionResult.Error(
+                    baseUrl.toString(),
+                    "Page returned HTTP ${resp.code}. Open it in the Smart Browser to load interactive content."
+                )
             }
             val body = resp.body ?: return UrlInspectionResult.WebPageOnly(
                 baseUrl.toString(),
                 sourceName,
                 "Empty webpage response."
             )
-            // Cap read at 512 KB for memory efficiency
+            // Cap read at 768 KB for memory efficiency
             val bytes = body.source().let { source ->
-                source.request(512 * 1024L)
+                source.request(768 * 1024L)
                 source.buffer.clone().readByteArray()
             }
             bytes.toString(Charsets.UTF_8)
@@ -199,7 +208,7 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             .find(html)?.groupValues?.getOrNull(1)?.replace(Regex("\\s+"), " ")?.trim()
 
         val posterThumb = Regex(
-            """<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']""",
+            """<meta[^>]+(?:property|name)=["'](?:og:image|twitter:image)["'][^>]+content=["']([^"']+)["']""",
             RegexOption.IGNORE_CASE
         ).find(html)?.groupValues?.getOrNull(1)?.let { baseUrl.resolve(it)?.toString() }
 
@@ -221,21 +230,31 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             }
         }
 
-        // 2. OpenGraph video/audio
+        // 2. OpenGraph & Twitter player stream tags
         val ogMediaRegex = Regex(
-            """<meta[^>]+property=["']og:(?:video|audio)(?::url|:secure_url)?["'][^>]+content=["']([^"']+)["']""",
+            """<meta[^>]+(?:property|name)=["'](?:og:(?:video|audio)(?::url|:secure_url)?|twitter:player:stream)["'][^>]+content=["']([^"']+)["']""",
             RegexOption.IGNORE_CASE
         )
         ogMediaRegex.findAll(html).forEach { match ->
             baseUrl.resolve(match.groupValues[1])?.toString()?.let { candidates.putIfAbsent(it, null) }
         }
 
-        // 3. Direct downloadable file links in anchors or JSON contentUrl
-        val directExtRegex = Regex(
-            """https?://[^\s"'<>]+\.(?:mp4|webm|mp3|m4a|pdf|zip|jpg|jpeg|png)(?:\?[^\s"'<>]*)?""",
+        // 3. JSON-LD / inline JSON contentUrl or escaped media URLs
+        val unescapedHtml = html.replace("\\/", "/").replace("\\u0026", "&")
+        val contentUrlRegex = Regex(
+            """"(?:contentUrl|videoUrl|audioUrl|media_url|mp4_url)"\s*:\s*"(https?://[^"]+)"""",
             RegexOption.IGNORE_CASE
         )
-        directExtRegex.findAll(html).take(12).forEach { match ->
+        contentUrlRegex.findAll(unescapedHtml).take(12).forEach { match ->
+            candidates.putIfAbsent(match.groupValues[1], inferQualityFromText(match.groupValues[1], match.groupValues[1]))
+        }
+
+        // 4. Direct downloadable file links in HTML / scripts
+        val directExtRegex = Regex(
+            """https?://[^\s"'<>\\]+\.(?:mp4|m4v|webm|mov|mp3|m4a|aac|ogg|wav|pdf|zip|jpg|jpeg|png)(?:\?[^\s"'<>\\]*)?""",
+            RegexOption.IGNORE_CASE
+        )
+        directExtRegex.findAll(unescapedHtml).take(16).forEach { match ->
             candidates.putIfAbsent(match.value, inferQualityFromText(match.value, match.value))
         }
 
@@ -243,19 +262,20 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             return UrlInspectionResult.WebPageOnly(
                 url = baseUrl.toString(),
                 sourceName = sourceName,
-                message = "This URL points to a webpage with no direct unencrypted media tags. Open it in the Smart Browser to browse and detect interactive media."
+                message = "No static media links were exposed in the initial HTML. Open this page in the Smart Browser to detect dynamically loaded video and audio players."
             )
         }
 
         val resolvedOptions = coroutineScope {
-            candidates.entries.take(8).map { (candidateUrl, hintQuality) ->
+            candidates.entries.take(10).map { (candidateUrl, hintQuality) ->
                 async {
                     probeMediaOption(
                         candidateUrl = candidateUrl,
                         hintTitle = pageTitle,
                         hintQuality = hintQuality,
                         thumbnailUrl = posterThumb,
-                        sourceNameOverride = sourceName
+                        sourceNameOverride = sourceName,
+                        refererUrl = baseUrl.toString()
                     )
                 }
             }.awaitAll().filterNotNull()
@@ -265,7 +285,7 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             return UrlInspectionResult.WebPageOnly(
                 url = baseUrl.toString(),
                 sourceName = sourceName,
-                message = "No directly downloadable media files were permitted by the server. Try inspecting inside the Smart Browser."
+                message = "The media player loads streams dynamically or requires browser session cookies. Open it in the Smart Browser to detect and download available media."
             )
         }
 
@@ -286,15 +306,18 @@ class UrlAnalyzer(private val client: OkHttpClient) {
         val supportsRange: Boolean
     )
 
-    private fun probeHeaders(url: HttpUrl): HeadProbe {
-        val headReq = Request.Builder()
+    private fun probeHeaders(url: HttpUrl, referer: String? = null): HeadProbe {
+        val headReqBuilder = Request.Builder()
             .url(url)
             .head()
             .header("User-Agent", DownloadWorker.BROWSER_USER_AGENT)
-            .build()
+            .header("Accept", "*/*")
+        if (!referer.isNullOrBlank()) {
+            headReqBuilder.header("Referer", referer)
+        }
 
-        client.newCall(headReq).execute().use { resp ->
-            if (resp.code != 405 && resp.code != 501) {
+        client.newCall(headReqBuilder.build()).execute().use { resp ->
+            if (resp.code != 405 && resp.code != 501 && resp.code != 403) {
                 val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
                 val acceptRanges = resp.header("Accept-Ranges")?.contains("bytes", ignoreCase = true) == true
                 return HeadProbe(
@@ -308,15 +331,18 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             }
         }
 
-        // Fallback to 1-byte Range GET when HEAD is unsupported
-        val rangeReq = Request.Builder()
+        // Fallback to 1-byte Range GET when HEAD is unsupported or blocked
+        val rangeReqBuilder = Request.Builder()
             .url(url)
             .get()
             .header("User-Agent", DownloadWorker.BROWSER_USER_AGENT)
+            .header("Accept", "*/*")
             .header("Range", "bytes=0-0")
-            .build()
+        if (!referer.isNullOrBlank()) {
+            rangeReqBuilder.header("Referer", referer)
+        }
 
-        client.newCall(rangeReq).execute().use { resp ->
+        client.newCall(rangeReqBuilder.build()).execute().use { resp ->
             val contentRange = resp.header("Content-Range")
             val totalFromRange = contentRange?.substringAfter('/')?.toLongOrNull() ?: -1L
             val len = if (totalFromRange > 0L) totalFromRange else (resp.header("Content-Length")?.toLongOrNull() ?: -1L)
@@ -360,8 +386,15 @@ class UrlAnalyzer(private val client: OkHttpClient) {
             host.contains("unsplash.com") -> "Unsplash"
             host.contains("dropbox.com") -> "Dropbox"
             host.contains("drive.google.com") -> "Google Drive"
-            host.contains("youtube.com") || host.contains("youtu.be") -> "YouTube"
+            host.contains("x.com") || host.contains("twitter.com") || host.contains("twimg.com") -> "X / Twitter"
+            host.contains("instagram.com") || host.contains("cdninstagram.com") -> "Instagram"
+            host.contains("facebook.com") || host.contains("fbcdn.net") -> "Facebook"
+            host.contains("tiktok.com") || host.contains("tiktokcdn.com") -> "TikTok"
+            host.contains("reddit.com") || host.contains("redd.it") -> "Reddit"
             host.contains("vimeo.com") -> "Vimeo"
+            host.contains("dailymotion.com") -> "Dailymotion"
+            host.contains("soundcloud.com") -> "SoundCloud"
+            host.contains("youtube.com") || host.contains("youtu.be") -> "YouTube"
             host.contains("netflix.com") -> "Netflix"
             host.contains("spotify.com") -> "Spotify"
             host.contains("primevideo.com") -> "Prime Video"
@@ -370,12 +403,11 @@ class UrlAnalyzer(private val client: OkHttpClient) {
         }
 
         fun isRestrictedHost(host: String): Boolean {
-            val blocked = listOf(
-                "youtube.com", "youtu.be", "googlevideo.com",
+            val drmOnlyServices = listOf(
                 "netflix.com", "spotify.com", "primevideo.com",
                 "disneyplus.com", "hulu.com", "hbomax.com", "max.com"
             )
-            return blocked.any { host == it || host.endsWith(".$it") }
+            return drmOnlyServices.any { host == it || host.endsWith(".$it") }
         }
 
         fun deriveFileName(

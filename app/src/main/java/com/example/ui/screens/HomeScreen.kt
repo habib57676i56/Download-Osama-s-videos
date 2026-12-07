@@ -429,7 +429,7 @@ fun HomeScreen(
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
-                            text = "Supports direct URLs, creator-authorized media, and open repositories. DRM, paywalls, and protected platform streams are respected and never bypassed.",
+                            text = "Supports direct media links, embedded HTML5 players, and publicly accessible files across websites and social platforms with automatic browser fallback.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -672,6 +672,18 @@ private fun InspectionResultCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                if (result.url.startsWith("http://", true) || result.url.startsWith("https://", true)) {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedButton(
+                        onClick = { onOpenBrowser(result.url) },
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Rounded.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(stringResource(R.string.open_browser_btn))
+                    }
+                }
             }
         }
     }

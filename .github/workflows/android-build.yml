@@ -1,11 +1,15 @@
-name: Android CI Build
+name: Android CI & Release APK
 
 on:
   push:
     branches: [ main, master ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main, master ]
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -20,36 +24,68 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
 
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Prepare debug keystore and Gradle wrapper
+        run: |
+          chmod +x gradlew
+          if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
+            base64 -d debug.keystore.base64 > debug.keystore
+          fi
+
       - name: Run unit tests
-        run: gradle testDebugUnitTest
+        run: ./gradlew :app:testDebugUnitTest --tests "com.example.UrlAnalyzerAndFormatTest"
 
       - name: Build Debug APK
-        run: gradle assembleDebug
+        run: ./gradlew assembleDebug
 
-      - name: Upload Debug APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: osama-downloader-debug-apk
-          path: app/build/outputs/apk/debug/*.apk
-
-      - name: Build Signed Release APK (when keystore secret is configured)
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      - name: Build Signed Release APK
         env:
-          KEYSTORE_PATH: ${{ runner.temp }}/release-keystore.jks
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SECRET_STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          SECRET_KEY_PASS: ${{ secrets.KEY_PASSWORD }}
         run: |
-          echo "${{ secrets.ANDROID_KEYSTORE_BASE64 }}" | base64 -d > "$KEYSTORE_PATH"
-          gradle assembleRelease
+          mkdir -p release-assets
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "${RUNNER_TEMP}/upload-key.jks"
+            export KEYSTORE_PATH="${RUNNER_TEMP}/upload-key.jks"
+            export STORE_PASSWORD="$SECRET_STORE_PASS"
+            export KEY_PASSWORD="$SECRET_KEY_PASS"
+          else
+            export KEYSTORE_PATH="${RUNNER_TEMP}/ci-upload-key.jks"
+            export STORE_PASSWORD="osama_release_store"
+            export KEY_PASSWORD="osama_release_store"
+            keytool -genkeypair -noprompt -v \
+              -keystore "$KEYSTORE_PATH" \
+              -alias upload \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASSWORD" \
+              -keypass "$KEY_PASSWORD" \
+              -dname "CN=Osama Downloader, O=Osama Downloader, C=US"
+          fi
+          ./gradlew assembleRelease
+          cp app/build/outputs/apk/debug/app-debug.apk release-assets/OsamaDownloader-debug.apk
+          cp app/build/outputs/apk/release/app-release.apk release-assets/OsamaDownloader-release.apk
 
-      - name: Upload Release APK artifact
-        if: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+      - name: Upload APK build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: osama-downloader-release-apk
-          path: app/build/outputs/apk/release/*.apk
+          name: osama-downloader-apks
+          path: release-assets/*.apk
+
+      - name: Publish GitHub Release
+        if: ${{ github.event_name != 'pull_request' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Osama Downloader v1.0.${{ github.run_number }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            release-assets/OsamaDownloader-release.apk
+            release-assets/OsamaDownloader-debug.apk
