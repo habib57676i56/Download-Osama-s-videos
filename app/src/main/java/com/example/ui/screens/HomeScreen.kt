@@ -107,12 +107,19 @@ fun HomeScreen(
     var clipboardUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
-        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-        val text = cm?.primaryClip?.getItemAt(0)?.text?.toString()
-        if (!text.isNullOrBlank()) {
-            val extracted = UrlAnalyzer.extractFirstUrl(text)
-            if (extracted != null && extracted != urlInput) {
-                clipboardUrl = extracted
+        runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            val clip = cm?.primaryClip
+            val text = if (clip != null && clip.itemCount > 0) {
+                clip.getItemAt(0)?.text?.toString()
+            } else {
+                null
+            }
+            if (!text.isNullOrBlank()) {
+                val extracted = UrlAnalyzer.extractFirstUrl(text)
+                if (extracted != null && extracted != urlInput) {
+                    clipboardUrl = extracted
+                }
             }
         }
     }
@@ -254,11 +261,18 @@ fun HomeScreen(
                             } else {
                                 IconButton(
                                     onClick = {
-                                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        val pasted = cm?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-                                        val extracted = UrlAnalyzer.extractFirstUrl(pasted) ?: pasted.trim()
-                                        if (extracted.isNotBlank()) {
-                                            onUrlChange(extracted)
+                                        runCatching {
+                                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            val clip = cm?.primaryClip
+                                            val pasted = if (clip != null && clip.itemCount > 0) {
+                                                clip.getItemAt(0)?.text?.toString().orEmpty()
+                                            } else {
+                                                ""
+                                            }
+                                            val extracted = UrlAnalyzer.extractFirstUrl(pasted) ?: pasted.trim()
+                                            if (extracted.isNotBlank()) {
+                                                onUrlChange(extracted)
+                                            }
                                         }
                                     },
                                     modifier = Modifier.testTag("paste_url_button")

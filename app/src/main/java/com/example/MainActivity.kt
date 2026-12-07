@@ -2,12 +2,15 @@ package com.example
 
 import android.Manifest
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.content.res.Resources
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -111,13 +114,18 @@ class MainActivity : ComponentActivity() {
             val isArabic = effectiveLocale.language == "ar"
             val layoutDir = if (isArabic) LayoutDirection.Rtl else LayoutDirection.Ltr
 
-            val localizedContext = remember(baseContext, effectiveLocale) {
-                createLocalizedContext(baseContext, effectiveLocale)
+            val localizedContext = remember(baseContext, effectiveLocale, settings.language) {
+                if (settings.language == AppLanguage.SYSTEM) {
+                    baseContext
+                } else {
+                    wrapContextWithLocale(baseContext, effectiveLocale)
+                }
             }
 
             CompositionLocalProvider(
                 LocalContext provides localizedContext,
-                LocalLayoutDirection provides layoutDir
+                LocalLayoutDirection provides layoutDir,
+                LocalActivityResultRegistryOwner provides this@MainActivity
             ) {
                 OsamaDownloaderTheme(darkTheme = useDark, isArabic = isArabic) {
                     OsamaDownloaderRoot(viewModel = viewModel)
@@ -150,11 +158,14 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private fun createLocalizedContext(context: Context, locale: Locale): Context {
-    val config = Configuration(context.resources.configuration)
+private fun wrapContextWithLocale(base: Context, locale: Locale): Context {
+    val config = Configuration(base.resources.configuration)
     config.setLocale(locale)
     config.setLayoutDirection(locale)
-    return context.createConfigurationContext(config)
+    val localizedRes: Resources = base.createConfigurationContext(config).resources
+    return object : ContextWrapper(base) {
+        override fun getResources(): Resources = localizedRes
+    }
 }
 
 @Composable
@@ -192,14 +203,16 @@ private fun OsamaDownloaderRoot(viewModel: MainViewModel) {
     ) { }
 
     LaunchedEffect(Unit) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
-        ) {
-            legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) {
+                notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
+                ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+            ) {
+                legacyStorageLauncher.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
         }
     }
 

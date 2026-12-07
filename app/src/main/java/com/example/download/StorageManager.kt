@@ -293,13 +293,22 @@ object StorageManager {
         val totalDownloaded = completed.sumOf {
             if (it.totalBytes > 0) it.totalBytes else it.downloadedBytes.coerceAtLeast(0L)
         }
-        val statPath = context.getExternalFilesDir(null) ?: context.filesDir
-        val statFs = StatFs(statPath.absolutePath)
-        return StorageOverview(
-            downloadedBytes = totalDownloaded,
-            availableBytes = statFs.availableBytes,
-            totalBytes = statFs.totalBytes,
-            fileCount = completed.size
-        )
+        return runCatching {
+            val statPath = context.getExternalFilesDir(null)?.takeIf { it.exists() } ?: context.filesDir
+            val statFs = StatFs(statPath.absolutePath)
+            StorageOverview(
+                downloadedBytes = totalDownloaded,
+                availableBytes = statFs.availableBytes,
+                totalBytes = statFs.totalBytes,
+                fileCount = completed.size
+            )
+        }.getOrElse {
+            StorageOverview(
+                downloadedBytes = totalDownloaded,
+                availableBytes = 0L,
+                totalBytes = 1L,
+                fileCount = completed.size
+            )
+        }
     }
 }

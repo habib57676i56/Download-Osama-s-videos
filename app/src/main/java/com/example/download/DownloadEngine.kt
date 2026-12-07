@@ -38,7 +38,7 @@ class DownloadEngine(
     private val database: AppDatabase,
     private val settingsRepository: SettingsRepository
 ) {
-    private val workManager = WorkManager.getInstance(context)
+    private val workManager: WorkManager by lazy { WorkManager.getInstance(context) }
     private val dao = database.downloadDao()
     private val segDao = database.downloadSegmentDao()
     private val queueMutex = Mutex()
