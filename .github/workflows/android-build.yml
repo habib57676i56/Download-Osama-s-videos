@@ -18,18 +18,21 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up JDK 17
+      - name: Set up JDK 21
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Accept Android SDK licenses and prepare keystores
         run: |
           SDK_DIR="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          if [ -d "$SDK_DIR" ] && [ ! -w "$SDK_DIR" ]; then
+            sudo chown -R "$(whoami)" "$SDK_DIR" || true
+          fi
           SDK_MGR="$(find "$SDK_DIR/cmdline-tools" -type f -name sdkmanager | sort -r | head -n 1 || true)"
           if [ -n "$SDK_MGR" ]; then
-            yes | "$SDK_MGR" --licenses > /dev/null || true
+            yes | "$SDK_MGR" --licenses > /dev/null 2>&1 || true
           fi
           chmod +x gradlew
           if [ -f debug.keystore.base64 ] && [ ! -f debug.keystore ]; then
