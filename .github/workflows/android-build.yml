@@ -2,10 +2,9 @@ name: Android CI & Release APK
 
 on:
   push:
-    branches: [ main, master ]
-    tags: [ 'v*' ]
+    tags-ignore:
+      - 'v*'
   pull_request:
-    branches: [ main, master ]
   workflow_dispatch:
 
 permissions:
